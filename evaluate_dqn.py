@@ -12,19 +12,23 @@ from environment.rl_environment import RobotNavigationEnv
 # EVALUATION CONFIGURATION
 # ============================================================
 
+# Each episode gets a reproducible, newly sampled route and obstacle layout.
 EPISODES = 30
+EVALUATION_SEED = 900000
 MAX_STEPS = 1500
+DIFFICULTY_CAPS = (0, 2, 4)
+EPISODES_PER_DIFFICULTY = EPISODES // len(DIFFICULTY_CAPS)
 
 STATE_DIM = 21
 ACTION_DIM = 9
 BATCH_SIZE = 64
 
 CHECKPOINT_PATH = (
-    "checkpoints/dqn_path_v2_21d/dqn_best.pth"
+    "checkpoints/dqn_path_v5_curriculum/dqn_best.pth"
 )
 
 CSV_PATH = (
-    "results/dqn_path_v2_21d_evaluation.csv"
+    "results/dqn_path_v5_curriculum_evaluation.csv"
 )
 
 
@@ -57,7 +61,8 @@ def get_final_path_distance(info):
     """Read final obstacle-aware path distance from info."""
     for key in (
         "final_path_distance",
-        "path_distance"
+        "path_distance",
+        "path_distance_to_goal"
     ):
         if key in info and info[key] is not None:
             return float(info[key])
@@ -87,7 +92,12 @@ def main():
         "cuda" if torch.cuda.is_available() else "cpu"
     )
 
-    print(f"Device: {device}")
+    device_name = (
+        torch.cuda.get_device_name(0)
+        if torch.cuda.is_available()
+        else "CPU (CUDA unavailable)"
+    )
+    print(f"Device: {device_name}")
     print(f"Checkpoint: {CHECKPOINT_PATH}")
     print(f"Episodes: {EPISODES}")
     print(f"Maximum steps: {MAX_STEPS}")
@@ -126,7 +136,20 @@ def main():
 
         for episode in range(1, EPISODES + 1):
 
-            reset_result = env.reset()
+            difficulty_index = min(
+                (episode - 1) // EPISODES_PER_DIFFICULTY,
+                len(DIFFICULTY_CAPS) - 1
+            )
+            obstacle_cap = DIFFICULTY_CAPS[difficulty_index]
+
+            reset_result = env.reset(
+                seed=EVALUATION_SEED + episode,
+                options={
+                    "randomize_task": True,
+                    "randomize_layout": obstacle_cap > 0,
+                    "max_layout_obstacles": obstacle_cap
+                }
+            )
             state = get_reset_state(reset_result)
 
             state = np.asarray(state, dtype=np.float32)
@@ -241,6 +264,14 @@ def main():
 
             result = {
                 "episode": episode,
+                "start_x": env.start_position[0],
+                "start_y": env.start_position[1],
+                "goal_x": env.goal_position[0],
+                "goal_y": env.goal_position[1],
+                "layout_obstacle_count": (
+                    len(env.walls) - len(env.base_walls)
+                ),
+                "difficulty_obstacle_cap": obstacle_cap,
                 "reward": episode_reward,
                 "steps": episode_steps,
                 "collisions": episode_collisions,
@@ -255,6 +286,8 @@ def main():
 
             print(
                 f"Episode {episode:02d}/{EPISODES} | "
+                f"Start: {env.start_position} | "
+                f"Goal: {env.goal_position} | "
                 f"Reward: {episode_reward:.2f} | "
                 f"Steps: {episode_steps} | "
                 f"Collisions: {episode_collisions} | "
@@ -273,6 +306,12 @@ def main():
 
     fieldnames = [
         "episode",
+        "start_x",
+        "start_y",
+        "goal_x",
+        "goal_y",
+        "layout_obstacle_count",
+        "difficulty_obstacle_cap",
         "reward",
         "steps",
         "collisions",
@@ -324,6 +363,25 @@ def main():
     print(f"Average steps: {average_steps:.2f}")
     print(f"Average collisions: {average_collisions:.2f}")
     print(f"Total collisions: {total_collisions}")
+
+    print("\nSuccess by difficulty")
+    for obstacle_cap in DIFFICULTY_CAPS:
+        difficulty_rows = [
+            row for row in results
+            if row["difficulty_obstacle_cap"] == obstacle_cap
+        ]
+        difficulty_successes = sum(
+            row["goal_reached"] for row in difficulty_rows
+        )
+        difficulty_rate = (
+            100.0 * difficulty_successes / len(difficulty_rows)
+            if difficulty_rows else 0.0
+        )
+        print(
+            f"Max extra obstacles {obstacle_cap}: "
+            f"{difficulty_successes}/{len(difficulty_rows)} "
+            f"({difficulty_rate:.1f}%)"
+        )
 
     print("--------------------------------------------")
     print(f"Results saved to: {CSV_PATH}")

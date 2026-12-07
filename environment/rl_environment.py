@@ -115,6 +115,20 @@ class RobotNavigationEnv:
             pygame.Rect(700, 180, 100, 25)
         ]
 
+        self.base_walls = [wall.copy() for wall in self.walls]
+
+        # Small blocks used to create varied but connected training layouts.
+        self.layout_obstacles = [
+            pygame.Rect(300, 90, 35, 35),
+            pygame.Rect(300, 560, 35, 35),
+            pygame.Rect(500, 80, 35, 35),
+            pygame.Rect(500, 350, 35, 35),
+            pygame.Rect(700, 550, 35, 35),
+            pygame.Rect(850, 100, 35, 35),
+            pygame.Rect(850, 500, 35, 35),
+            pygame.Rect(100, 350, 35, 35)
+        ]
+
         # PATH DISTANCE FIELD
 
         self.path_grid_size = 5
@@ -223,7 +237,11 @@ class RobotNavigationEnv:
 
     # BUILD PATH DISTANCE FIELD
 
-    def _build_path_distance_field(self):
+    def _build_path_distance_field(
+        self,
+        validate_start=True,
+        verbose=True
+    ):
 
         self.path_distance_field = np.full(
             (
@@ -344,22 +362,100 @@ class RobotNavigationEnv:
             1.0
         )
 
-        start_distance = self._get_path_distance(
-            self.start_position[0],
-            self.start_position[1]
-        )
-
-        if not np.isfinite(start_distance):
-            raise RuntimeError(
-                "No collision-free grid route exists "
-                "between the start and goal."
+        if validate_start:
+            start_distance = self._get_path_distance(
+                self.start_position[0],
+                self.start_position[1]
             )
 
-        print("Obstacle-aware path field initialized.")
+            if not np.isfinite(start_distance):
+                raise RuntimeError(
+                    "No collision-free grid route exists "
+                    "between the start and goal."
+                )
 
-        print(
-            f"Estimated start-to-goal path distance: "
-            f"{start_distance:.2f}"
+            if verbose:
+                print("Obstacle-aware path field initialized.")
+                print(
+                    f"Estimated start-to-goal path distance: "
+                    f"{start_distance:.2f}"
+                )
+
+    def _randomize_task(
+        self,
+        seed,
+        randomize_layout=True,
+        max_layout_obstacles=4
+    ):
+        """Choose a reachable start/goal pair and optional obstacle layout."""
+
+        rng = np.random.default_rng(seed)
+        goal_candidates = [
+            (x, y)
+            for x in range(60, self.width - 40, 20)
+            for y in range(60, self.height - 40, 20)
+        ]
+
+        for _ in range(30):
+            self.walls = [wall.copy() for wall in self.base_walls]
+
+            obstacle_limit = min(
+                max(int(max_layout_obstacles), 0),
+                len(self.layout_obstacles)
+            )
+
+            if randomize_layout and obstacle_limit > 0:
+                obstacle_count = int(
+                    rng.integers(1, obstacle_limit + 1)
+                )
+                obstacle_indices = rng.choice(
+                    len(self.layout_obstacles),
+                    size=obstacle_count,
+                    replace=False
+                )
+                self.walls.extend(
+                    self.layout_obstacles[int(index)].copy()
+                    for index in obstacle_indices
+                )
+
+            valid_goals = [
+                point
+                for point in goal_candidates
+                if not self._check_collision(*point)
+            ]
+
+            if not valid_goals:
+                continue
+
+            goal_index = int(rng.integers(len(valid_goals)))
+            self.goal_position = valid_goals[goal_index]
+
+            self._build_path_distance_field(
+                validate_start=False,
+                verbose=False
+            )
+
+            rows, columns = np.where(
+                np.isfinite(self.path_distance_field)
+                & (self.path_distance_field >= 250.0)
+            )
+
+            if len(rows) == 0:
+                continue
+
+            start_index = int(rng.integers(len(rows)))
+            row = int(rows[start_index])
+            column = int(columns[start_index])
+            self.start_position = (
+                self.grid_min_x + column * self.path_grid_size,
+                self.grid_min_y + row * self.path_grid_size
+            )
+
+            if not self._check_collision(*self.start_position):
+                return
+
+        raise RuntimeError(
+            "Could not sample a reachable random navigation task."
         )
 
     # GRID COORDINATES
@@ -610,10 +706,22 @@ class RobotNavigationEnv:
 
     # RESET
 
-    def reset(self, seed=None):
+    def reset(self, seed=None, options=None):
 
-        if seed is not None:
-            np.random.seed(seed)
+        options = options or {}
+
+        if options.get("randomize_task", False):
+            self._randomize_task(
+                seed=seed,
+                randomize_layout=options.get(
+                    "randomize_layout",
+                    True
+                ),
+                max_layout_obstacles=options.get(
+                    "max_layout_obstacles",
+                    len(self.layout_obstacles)
+                )
+            )
 
         self.robot = _RobotState(
             self.start_position[0],
@@ -643,6 +751,11 @@ class RobotNavigationEnv:
             "goal_reached": False,
             "distance_to_goal": self.previous_distance,
             "path_distance_to_goal": self.previous_path_distance,
+            "start_position": tuple(self.start_position),
+            "goal_position": tuple(self.goal_position),
+            "layout_obstacle_count": (
+                len(self.walls) - len(self.base_walls)
+            ),
             "step_count": self.step_count,
             "stuck": False,
             "stuck_steps": self.stuck_steps,

@@ -14,9 +14,13 @@ from agents.dqn_agent import DQNAgent
 # TRAINING CONFIGURATION
 # ==================================================
 
-EPISODES = 300
+EPISODES = 600
 MAX_STEPS = 1500
 SAVE_INTERVAL = 25
+GREEDY_EVAL_INTERVAL = 50
+GREEDY_EVAL_EPISODES_PER_DIFFICULTY = 3
+CURRICULUM_STAGE_LENGTH = 200
+LAYOUT_DIFFICULTY_CAPS = (0, 2, 4)
 
 STATE_DIM = 21
 ACTION_DIM = 9
@@ -32,14 +36,13 @@ REPLAY_CAPACITY = 100000
 
 SEED = 42
 
-# Separate 21-dimensional experiment.
-# Existing Episode 52 experiment is preserved.
-CHECKPOINT_DIR = "checkpoints/dqn_path_v2_21d"
+# Curriculum experiment. Earlier checkpoints and logs are preserved.
+CHECKPOINT_DIR = "checkpoints/dqn_path_v5_curriculum"
 RESULTS_DIR = "results"
 
 CSV_FILE = os.path.join(
     RESULTS_DIR,
-    "dqn_path_v2_21d.csv"
+    "dqn_path_v5_curriculum_training.csv"
 )
 
 LATEST_CHECKPOINT = os.path.join(
@@ -198,6 +201,87 @@ def get_best_record(records):
     )
 
 
+def evaluate_greedy_policy(agent, env, seed_base):
+    """Evaluate held-out routes at easy, medium, and hard difficulty."""
+
+    results_by_difficulty = {}
+
+    for difficulty_index, obstacle_cap in enumerate(
+        LAYOUT_DIFFICULTY_CAPS
+    ):
+        task_results = []
+
+        for task_index in range(
+            GREEDY_EVAL_EPISODES_PER_DIFFICULTY
+        ):
+            seed = (
+                seed_base
+                + difficulty_index * 100
+                + task_index
+            )
+            state, info = env.reset(
+                seed=seed,
+                options={
+                    "randomize_task": True,
+                    "randomize_layout": obstacle_cap > 0,
+                    "max_layout_obstacles": obstacle_cap
+                }
+            )
+            collisions = 0
+            reward_total = 0.0
+            steps = 0
+            goal_reached = False
+
+            for steps in range(1, MAX_STEPS + 1):
+                action_index = agent.select_action(
+                    state,
+                    evaluate=True
+                )
+                action = agent.action_to_movement(action_index)
+                state, reward, terminated, truncated, info = env.step(action)
+
+                reward_total += float(reward)
+                collisions += int(bool(info.get("collision", False)))
+                goal_reached = bool(info.get("goal_reached", False))
+
+                if terminated or truncated:
+                    break
+
+            task_results.append({
+                "goal_reached": goal_reached,
+                "final_distance": float(info["distance_to_goal"]),
+                "final_path_distance": float(
+                    info.get("path_distance_to_goal", float("inf"))
+                ),
+                "collisions": collisions,
+                "steps": steps,
+                "reward": reward_total
+            })
+
+        results_by_difficulty[obstacle_cap] = task_results
+
+    metrics = {}
+    for obstacle_cap, task_results in results_by_difficulty.items():
+        successes = sum(item["goal_reached"] for item in task_results)
+        metrics[obstacle_cap] = {
+            "episodes": len(task_results),
+            "successes": int(successes),
+            "success_rate": successes / len(task_results),
+            "mean_final_path_distance": float(np.mean([
+                item["final_path_distance"] for item in task_results
+            ])),
+            "mean_collisions": float(np.mean([
+                item["collisions"] for item in task_results
+            ])),
+            "mean_reward": float(np.mean([
+                item["reward"] for item in task_results
+            ])),
+            "tasks": task_results
+        }
+
+    return metrics
+
+
 # ==================================================
 # ENVIRONMENT AND AGENT
 # ==================================================
@@ -271,6 +355,9 @@ if os.path.exists(LATEST_CHECKPOINT):
     ]
 
     completed_episode = checkpoint_episode
+    restored_best_performance = checkpoint.get(
+        "best_greedy_score"
+    )
 
     print("21D checkpoint loaded.")
     print(f"Completed episodes: {completed_episode}")
@@ -286,6 +373,7 @@ else:
         )
 
     completed_episode = 0
+    restored_best_performance = None
 
     print("\nStarting a fresh 21D DQN experiment.")
     print("No previous 24D checkpoint will be loaded.")
@@ -303,10 +391,16 @@ print(f"State dimension: {STATE_DIM}")
 print(f"Action dimension: {ACTION_DIM}")
 print(f"Checkpoint directory: {CHECKPOINT_DIR}")
 print(f"Results CSV: {CSV_FILE}")
+if torch.cuda.is_available():
+    print(f"Training device: CUDA ({torch.cuda.get_device_name(0)})")
+else:
+    print("Training device: CPU (CUDA unavailable)")
 
 
 start_episode = completed_episode + 1
-best_performance = get_best_record(training_records)
+# Only greedy evaluations can select the new best checkpoint. Training CSV
+# episode scores may include exploratory actions and are not comparable.
+best_performance = restored_best_performance
 
 best_reward = max(
     (record["reward"] for record in training_records),
@@ -324,7 +418,20 @@ try:
 
     for episode in range(start_episode, EPISODES + 1):
 
-        state, info = env.reset()
+        state, info = env.reset(
+            seed=SEED + episode,
+            options={
+                "randomize_task": True,
+                "randomize_layout": episode > CURRICULUM_STAGE_LENGTH,
+                "max_layout_obstacles": min(
+                    4,
+                    max(
+                        0,
+                        (episode - 1) // CURRICULUM_STAGE_LENGTH
+                    ) * 2
+                )
+            }
+        )
 
         if state.shape != (STATE_DIM,):
             raise ValueError(
@@ -442,32 +549,58 @@ try:
         )
 
         # ------------------------------------------
-        # SAVE BEST CHECKPOINT
+        # SELECT BEST CHECKPOINT BY GREEDY EVALUATION
         # ------------------------------------------
 
-        current_performance = get_checkpoint_score(
-            goal_reached,
-            final_path_distance,
-            episode_collisions,
-            episode_reward
-        )
+        if episode % GREEDY_EVAL_INTERVAL == 0 or episode == EPISODES:
 
-        if (
-            best_performance is None
-            or current_performance > best_performance
-        ):
-
-            best_performance = current_performance
-            best_reward = episode_reward
-
-            agent.save(
-                BEST_CHECKPOINT,
-                extra_data={
-                    "completed_episode": episode
-                }
+            evaluation = evaluate_greedy_policy(
+                agent,
+                env,
+                seed_base=200000 + episode * 1000
+            )
+            current_performance = (
+                evaluation[4]["successes"],
+                evaluation[2]["successes"],
+                evaluation[0]["successes"],
+                -float(np.mean([
+                    item["mean_final_path_distance"]
+                    for item in evaluation.values()
+                ])),
+                -float(np.mean([
+                    item["mean_collisions"]
+                    for item in evaluation.values()
+                ]))
             )
 
-            print("Best checkpoint updated.")
+            for obstacle_cap in LAYOUT_DIFFICULTY_CAPS:
+                metrics = evaluation[obstacle_cap]
+                print(
+                    f"Held-out greedy eval (max extra obstacles "
+                    f"{obstacle_cap}) | "
+                    f"Success: {metrics['successes']}/"
+                    f"{metrics['episodes']} | "
+                    f"Mean path distance: "
+                    f"{metrics['mean_final_path_distance']:.2f} | "
+                    f"Mean collisions: {metrics['mean_collisions']:.1f}"
+                )
+
+            if (
+                best_performance is None
+                or current_performance > best_performance
+            ):
+
+                best_performance = current_performance
+                agent.save(
+                    BEST_CHECKPOINT,
+                    extra_data={
+                        "completed_episode": episode,
+                        "greedy_evaluation_by_difficulty": evaluation,
+                        "best_greedy_score": best_performance
+                    }
+                )
+
+                print("Held-out-best checkpoint updated.")
 
         # ------------------------------------------
         # SAVE PERIODIC CHECKPOINT
@@ -494,7 +627,8 @@ try:
         agent.save(
             LATEST_CHECKPOINT,
             extra_data={
-                "completed_episode": episode
+                "completed_episode": episode,
+                "best_greedy_score": best_performance
             }
         )
 

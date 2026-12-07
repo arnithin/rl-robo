@@ -1,2 +1,5 @@
-pygame
-numpy
+numpy>=1.24
+pygame>=2.5
+
+# Install CUDA-enabled PyTorch separately using the command from:
+# https://pytorch.org/get-started/locally/
