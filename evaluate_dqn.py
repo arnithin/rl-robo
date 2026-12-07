@@ -1,4 +1,5 @@
 
+import argparse
 import os
 import csv
 import numpy as np
@@ -70,23 +71,70 @@ def get_final_path_distance(info):
     return None
 
 
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description=(
+            "Greedy-evaluate a DQN checkpoint on reproducible "
+            "held-out routes."
+        )
+    )
+    parser.add_argument(
+        "--checkpoint",
+        default=CHECKPOINT_PATH,
+        help="Path to dqn_best.pth (default: v5 curriculum checkpoint)."
+    )
+    parser.add_argument(
+        "--episodes",
+        type=int,
+        default=EPISODES,
+        help="Number of evaluation routes; defaults to 30."
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=EVALUATION_SEED,
+        help="Base seed for reproducible route generation."
+    )
+    parser.add_argument(
+        "--output",
+        default=CSV_PATH,
+        help="Where to write route-level evaluation results."
+    )
+    return parser.parse_args()
+
+
 # ============================================================
 # MAIN EVALUATION
 # ============================================================
 
 def main():
 
+    args = parse_args()
+
+    if args.episodes <= 0:
+        raise ValueError("--episodes must be a positive integer.")
+
+    episodes_per_difficulty = max(
+        args.episodes // len(DIFFICULTY_CAPS),
+        1
+    )
+
     print("\n============================================")
     print(" DQN GREEDY EVALUATION")
     print("============================================")
 
-    if not os.path.exists(CHECKPOINT_PATH):
+    if not os.path.exists(args.checkpoint):
         raise FileNotFoundError(
-            f"Checkpoint not found: {CHECKPOINT_PATH}\n"
-            "Train the 21D DQN model first."
+            f"Checkpoint not found: {args.checkpoint}\n"
+            "A training CSV contains metrics, not model weights. "
+            "Copy dqn_best.pth onto this computer, then pass its path "
+            "with --checkpoint."
         )
 
-    os.makedirs("results", exist_ok=True)
+    output_directory = os.path.dirname(
+        os.path.abspath(args.output)
+    )
+    os.makedirs(output_directory, exist_ok=True)
 
     device = torch.device(
         "cuda" if torch.cuda.is_available() else "cpu"
@@ -98,8 +146,8 @@ def main():
         else "CPU (CUDA unavailable)"
     )
     print(f"Device: {device_name}")
-    print(f"Checkpoint: {CHECKPOINT_PATH}")
-    print(f"Episodes: {EPISODES}")
+    print(f"Checkpoint: {args.checkpoint}")
+    print(f"Episodes: {args.episodes}")
     print(f"Maximum steps: {MAX_STEPS}")
     print("Exploration: DISABLED")
     print("Training: DISABLED")
@@ -115,7 +163,7 @@ def main():
     )
 
     agent.load(
-        CHECKPOINT_PATH,
+        args.checkpoint,
         load_replay=False
     )
 
@@ -134,16 +182,16 @@ def main():
 
     try:
 
-        for episode in range(1, EPISODES + 1):
+        for episode in range(1, args.episodes + 1):
 
             difficulty_index = min(
-                (episode - 1) // EPISODES_PER_DIFFICULTY,
+                (episode - 1) // episodes_per_difficulty,
                 len(DIFFICULTY_CAPS) - 1
             )
             obstacle_cap = DIFFICULTY_CAPS[difficulty_index]
 
             reset_result = env.reset(
-                seed=EVALUATION_SEED + episode,
+                seed=args.seed + episode,
                 options={
                     "randomize_task": True,
                     "randomize_layout": obstacle_cap > 0,
@@ -285,7 +333,7 @@ def main():
             results.append(result)
 
             print(
-                f"Episode {episode:02d}/{EPISODES} | "
+                f"Episode {episode:02d}/{args.episodes} | "
                 f"Start: {env.start_position} | "
                 f"Goal: {env.goal_position} | "
                 f"Reward: {episode_reward:.2f} | "
@@ -323,7 +371,7 @@ def main():
     ]
 
     with open(
-        CSV_PATH,
+        args.output,
         "w",
         newline=""
     ) as file:
@@ -341,7 +389,7 @@ def main():
     # --------------------------------------------------------
 
     success_rate = (
-        total_successes / EPISODES
+        total_successes / args.episodes
     ) * 100
 
     average_steps = np.mean([
@@ -356,9 +404,9 @@ def main():
     print(" GREEDY EVALUATION SUMMARY")
     print("============================================")
 
-    print(f"Total episodes: {EPISODES}")
+    print(f"Total episodes: {args.episodes}")
     print(f"Successful episodes: {total_successes}")
-    print(f"Failed episodes: {EPISODES - total_successes}")
+    print(f"Failed episodes: {args.episodes - total_successes}")
     print(f"Success rate: {success_rate:.2f}%")
     print(f"Average steps: {average_steps:.2f}")
     print(f"Average collisions: {average_collisions:.2f}")
@@ -384,7 +432,7 @@ def main():
         )
 
     print("--------------------------------------------")
-    print(f"Results saved to: {CSV_PATH}")
+    print(f"Results saved to: {args.output}")
     print("Evaluation completed.")
     print("============================================")
 

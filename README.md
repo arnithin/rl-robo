@@ -1,47 +1,49 @@
 # RL Robo: DQN Navigation
 
 This project trains a DQN agent to navigate a static 2D maze. The curriculum
-experiment varies the robot's start and goal, then gradually adds obstacles.
-The final evaluator tests 30 held-out routes across three difficulty levels.
+varies the robot's start and goal, then gradually adds obstacles. Evaluation
+uses held-out routes from the same basic maze task family.
 
-## Windows setup with an NVIDIA GPU
+## Windows setup
 
-Use a 64-bit Python installation. Python 3.11 is a practical choice for this
-project. Create and activate a virtual environment from the repository folder:
-
-```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-```
-
-Install the CUDA-enabled PyTorch build that matches the PC's driver using the
-official [PyTorch install selector](https://pytorch.org/get-started/locally/):
-choose **Windows**, **Pip**, **Python**, and a supported **CUDA** build. Then
-install the remaining project dependencies:
+Python 3.12 is suitable for this project. These commands use the virtual
+environment's Python directly, so PowerShell script activation does not need
+to be enabled:
 
 ```powershell
-python -m pip install -r requirements.txt
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
 ```
 
-Confirm that PyTorch can see the GPU:
+Install PyTorch for the computer you are using. In the official
+[PyTorch install selector](https://pytorch.org/get-started/locally/), select
+**Windows**, **Pip**, **Python**, and **CPU** for a laptop without an NVIDIA
+GPU, then run the command it gives with the virtual environment's Python. On
+an NVIDIA PC, select the supported CUDA build for that PC and run its command
+instead. Then install the project dependencies:
 
 ```powershell
-python -c "import torch; print(torch.__version__); print('CUDA:', torch.cuda.is_available()); print('GPU:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'not available')"
+# Paste the PyTorch install command from the selector here, using:
+# .\.venv\Scripts\python.exe -m pip ...
+..venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-The DQN agent selects CUDA automatically when available and otherwise falls
-back to CPU. Training prints the selected device at startup.
-
-## Train and evaluate
+Check whether PyTorch sees CUDA:
 
 ```powershell
-python train_dqn.py
-python evaluate_dqn.py
+.\.venv\Scripts\python.exe -c "import torch; print('PyTorch:', torch.__version__); print('CUDA available:', torch.cuda.is_available()); print('GPU:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU')"
 ```
 
-Wait for training to finish before starting evaluation. The curriculum run
-uses 600 episodes:
+The DQN code automatically uses CUDA when available and otherwise runs on the
+CPU. Training on a CPU can take much longer.
+
+## Train
+
+```powershell
+.\.venv\Scripts\python.exe train_dqn.py
+```
+
+The curriculum run uses 600 episodes:
 
 | Episodes | Training tasks |
 | --- | --- |
@@ -49,19 +51,39 @@ uses 600 episodes:
 | 201–400 | Base maze with up to 2 added obstacles |
 | 401–600 | Base maze with up to 4 added obstacles |
 
-Greedy checkpoint evaluations happen every 50 episodes on separate task seeds.
-The final evaluation reports success by difficulty and writes its route-level
-results to `results/dqn_path_v5_curriculum_evaluation.csv`.
+Training writes checkpoints under `checkpoints/dqn_path_v5_curriculum/` and a
+training log to `results/dqn_path_v5_curriculum_training.csv`.
 
-The varied layouts are obstacle variations of the same basic maze design; they
-are not completely new maze designs. A successful result therefore measures
-performance on this task family, not every possible environment.
+## Evaluate a saved model
 
-## Outputs
+Evaluation does not train the agent. It loads a `.pth` checkpoint and runs
+greedy routes, then writes route-level results to a CSV:
+
+```powershell
+.\.venv\Scripts\python.exe evaluate_dqn.py --checkpoint "checkpoints\dqn_path_v5_curriculum\dqn_best.pth"
+```
+
+You can choose the number of routes, seed, and output CSV:
+
+```powershell
+.\.venv\Scripts\python.exe evaluate_dqn.py --checkpoint "C:\path\to\dqn_best.pth" --episodes 30 --seed 900000 --output "results\my_evaluation.csv"
+```
+
+The repository's training CSV contains episode metrics, not the model's learned
+weights. It cannot be used for evaluation by itself. The checkpoint file
+`dqn_best.pth` must also be copied from the training computer. If the
+checkpoint is not available, evaluation cannot determine how well that trained
+model performs; train a model first or retrieve the checkpoint.
+
+The varied evaluation layouts add obstacles to the same basic maze design.
+They test generalization within this task family, not navigation in every
+completely new environment.
+
+## Output files
 
 - Checkpoints: `checkpoints/dqn_path_v5_curriculum/`
 - Training log: `results/dqn_path_v5_curriculum_training.csv`
-- Final evaluation: `results/dqn_path_v5_curriculum_evaluation.csv`
+- Evaluation results: `results/dqn_path_v5_curriculum_evaluation.csv`
 
 Generated checkpoints, CSV results, Python bytecode, and virtual environments
-are ignored by Git so they are not accidentally pushed with source changes.
+are ignored by Git.
