@@ -1,0 +1,2 @@
+checkpoint,episode,total_reward,steps,collisions,goal_reached,final_distance
+td3_final.pth,1,811.1772264884413,1500,76,False,519.8902742708544
