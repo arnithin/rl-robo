@@ -23,10 +23,10 @@ DEFAULT_EVALUATION = (
     "results/dqn_path_v5_curriculum_evaluation.csv"
 )
 DEFAULT_STEP_OUTPUT = (
-    "results/dqn_path_v5_curriculum_failure_steps.csv"
+    "results/dqn_path_v5_curriculum_failure_q_steps.csv"
 )
 DEFAULT_SUMMARY_OUTPUT = (
-    "results/dqn_path_v5_curriculum_failure_summary.csv"
+    "results/dqn_path_v5_curriculum_failure_q_summary.csv"
 )
 
 
@@ -249,8 +249,22 @@ def main():
             steps_for_route = []
 
             while not (terminated or truncated):
-                action_index = int(
-                    agent.select_action(state, evaluate=True)
+                state_tensor = torch.as_tensor(
+                    state,
+                    dtype=torch.float32,
+                    device=next(agent.policy_network.parameters()).device
+                ).unsqueeze(0)
+                with torch.inference_mode():
+                    q_values = (
+                        agent.policy_network(state_tensor)
+                        .squeeze(0)
+                        .cpu()
+                        .numpy()
+                    )
+                action_index = int(np.argmax(q_values))
+                sorted_q_values = np.sort(q_values)
+                q_gap = float(
+                    sorted_q_values[-1] - sorted_q_values[-2]
                 )
                 action = agent.action_to_movement(action_index)
                 next_state, reward, terminated, truncated, info = env.step(
@@ -288,6 +302,8 @@ def main():
                     ),
                     "step": int(info.get("step_count", len(steps_for_route) + 1)),
                     "action_index": action_index,
+                    "chosen_action_q": float(q_values[action_index]),
+                    "best_vs_second_q_gap": q_gap,
                     "action_linear": float(action[0]),
                     "action_angular": float(action[1]),
                     "robot_x": x,
@@ -307,6 +323,10 @@ def main():
                     "stuck_steps": int(info.get("stuck_steps", 0)),
                     "same_action_streak": current_action_streak
                 }
+                row.update({
+                    f"q_value_action_{index}": float(value)
+                    for index, value in enumerate(q_values)
+                })
                 step_rows.append(row)
                 steps_for_route.append(row)
 

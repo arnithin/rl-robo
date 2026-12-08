@@ -25,7 +25,7 @@ instead. Then install the project dependencies:
 ```powershell
 # Paste the PyTorch install command from the selector here, using:
 # .\.venv\Scripts\python.exe -m pip ...
-..venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
 Check whether PyTorch sees CUDA:
@@ -90,10 +90,11 @@ layout matches the original route before writing any diagnostics.
 .\.venv\Scripts\python.exe diagnose_dqn_failures.py
 ```
 
-This writes per-step actions, positions, distances, path progress, collisions,
-and stuck-step counts to
-`results/dqn_path_v5_curriculum_failure_steps.csv`. A route summary is written
-to `results/dqn_path_v5_curriculum_failure_summary.csv`. Both files are separate
+This writes per-step actions, all nine action Q-values, the gap between the best
+and second-best Q-values, positions, distances, path progress, collisions, and
+stuck-step counts to `results/dqn_path_v5_curriculum_failure_q_steps.csv`. A
+route summary is written to
+`results/dqn_path_v5_curriculum_failure_q_summary.csv`. Both files are separate
 from the original evaluation results. To replay chosen failed episode numbers,
 pass them explicitly, for example `--routes 1,20,21`.
 
