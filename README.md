@@ -79,6 +79,24 @@ The varied evaluation layouts add obstacles to the same basic maze design.
 They test generalization within this task family, not navigation in every
 completely new environment.
 
+## Diagnose failed routes
+
+After an evaluation, replay three representative failed routes from its CSV:
+the closest miss, the route with the most collisions, and a failed route at
+the highest difficulty. The replay verifies that each start, goal, and obstacle
+layout matches the original route before writing any diagnostics.
+
+```powershell
+.\.venv\Scripts\python.exe diagnose_dqn_failures.py
+```
+
+This writes per-step actions, positions, distances, path progress, collisions,
+and stuck-step counts to
+`results/dqn_path_v5_curriculum_failure_steps.csv`. A route summary is written
+to `results/dqn_path_v5_curriculum_failure_summary.csv`. Both files are separate
+from the original evaluation results. To replay chosen failed episode numbers,
+pass them explicitly, for example `--routes 1,20,21`.
+
 ## Output files
 
 - Checkpoints: `checkpoints/dqn_path_v5_curriculum/`
